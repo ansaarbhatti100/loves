@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>The Museum of Us ♡</title>
+    <meta name="description" content="A 3D interactive memory museum & love letter." />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%238b1e41' d='M32 56S8 41.2 8 22.5C8 14.3 14.3 8 22 8c4.6 0 8.5 2.4 10 5.8C33.5 10.4 37.4 8 42 8c7.7 0 14 6.3 14 14.5C56 41.2 32 56 32 56z'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,700;1,9..40,400&family=Playfair+Display:ital,wght@0,500;0,600;1,400;1,500;1,600&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="/assets/index-D9J6WdzY.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/three-t4Fmldjc.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-hjm4K2MX.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="museum-canvas"></canvas>
+
+      <!-- Room fade transition curtain -->
+      <div id="fade-curtain" aria-hidden="true"></div>
+
+      <!-- Top-left Show UI button (matches reference video) -->
+      <button id="toggle-ui-btn" class="pill-btn" type="button" aria-expanded="false">
+        Show UI
+      </button>
+
+      <!-- Subtle audio & skip/pause chip -->
+      <div id="quick-pills">
+        <button id="sound-pill" class="quick-pill" type="button" title="Toggle Music">
+          <span class="sound-dot"></span>
+          <span id="sound-label">Tap for Music ♪</span>
+        </button>
+      </div>
+
+      <!-- Bottom cinematic subtitle / painting caption -->
+      <div id="subtitle-container" class="hidden" aria-live="polite">
+        <div id="subtitle-box">
+          <div id="subtitle-title" class="hidden"></div>
+          <div id="subtitle-text"></div>
+        </div>
+      </div>
+
+      <!-- Interactive 3D projected screen overlay for Room 2 ("Do you love me?") -->
+      <div id="screen-overlay" class="hidden"></div>
+
+      <!-- Floating "OPEN YOUR HEART / A letter for you" desk prompt -->
+      <button id="desk-letter-prompt" class="hidden" type="button">
+        <span class="prompt-eyebrow">OPEN YOUR HEART</span>
+        <span class="prompt-title">A letter for you</span>
+        <span class="prompt-caret">▾</span>
+      </button>
+
+      <!-- Mobile / Free-walk controls HUD -->
+      <div id="walk-hud" class="hidden">
+        <div class="walk-hint">WASD / Arrows to walk · Drag to look · Click a frame to inspect</div>
+        <div id="mobile-dpad">
+          <button type="button" data-dir="up" aria-label="Walk forward">▲</button>
+          <div class="dpad-row">
+            <button type="button" data-dir="left" aria-label="Turn left">◀</button>
+            <button type="button" data-dir="down" aria-label="Walk backward">▼</button>
+            <button type="button" data-dir="right" aria-label="Turn right">▶</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Love Letter Modal -->
+      <div id="letter-backdrop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="letter-heading"></div>
+
+      <!-- Show UI Control & Customizer Drawer -->
+      <aside id="ui-drawer" class="hidden" aria-label="Museum Controls"></aside>
+
+      <!-- Heart QR Code Modal -->
+      <div id="qr-modal" class="hidden" role="dialog" aria-modal="true" aria-label="Heart QR Code"></div>
+
+      <!-- Celebration floating hearts layer -->
+      <div id="hearts-layer" aria-hidden="true"></div>
+    </div>
+  </body>
+</html>
