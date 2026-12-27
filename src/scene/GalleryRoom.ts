@@ -168,17 +168,37 @@ export class GalleryRoom {
     );
     portalBackdrop.position.set(0, doorHeight / 2, this.endZ - 1.8);
     const miniCarpet = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.9, 2.2),
+      new THREE.PlaneGeometry(1.9, 2.4),
       new THREE.MeshBasicMaterial({ color: 0xe35483 })
     );
     miniCarpet.rotation.x = -Math.PI / 2;
-    miniCarpet.position.set(0, 0.02, this.endZ - 0.9);
+    miniCarpet.position.set(0, 0.02, this.endZ - 1.0);
+
+    const miniFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(2.74, 1.54, 0.06),
+      goldMat
+    );
+    miniFrame.position.set(0, 2.05, this.endZ - 1.76);
+
     const miniScreen = new THREE.Mesh(
       new THREE.PlaneGeometry(2.6, 1.4),
-      new THREE.MeshBasicMaterial({ color: 0xfef1f4 })
+      new THREE.MeshBasicMaterial({ map: this.makeMiniScreenTexture() })
     );
-    miniScreen.position.set(0, 2.05, this.endZ - 1.7);
-    this.group.add(portalBackdrop, miniCarpet, miniScreen);
+    miniScreen.position.set(0, 2.05, this.endZ - 1.71);
+    this.group.add(portalBackdrop, miniCarpet, miniFrame, miniScreen);
+
+    // Mini glowing candles flanking doorway carpet preview
+    const miniCandleMat = new THREE.MeshBasicMaterial({ color: 0xfff5e0 });
+    const miniFlameMat = new THREE.MeshBasicMaterial({ color: 0xffd578 });
+    [-0.82, 0.82].forEach((cx) => {
+      [-0.5, -1.2].forEach((czOffset) => {
+        const mc = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.22, 8), miniCandleMat);
+        mc.position.set(cx, 0.11, this.endZ + czOffset);
+        const mf = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.07, 6), miniFlameMat);
+        mf.position.set(cx, 0.25, this.endZ + czOffset);
+        this.group.add(mc, mf);
+      });
+    });
 
     // Overhead dark sign plaque above doorway
     const signBack = new THREE.Mesh(
@@ -195,6 +215,34 @@ export class GalleryRoom {
     );
     this.doorwayLabelMesh.position.set(0, doorHeight + 0.72, this.endZ + 0.25);
     this.group.add(signBorder, signBack, this.doorwayLabelMesh);
+  }
+
+  private makeMiniScreenTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 288;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#fff3f6';
+    ctx.fillRect(0, 0, 512, 288);
+    ctx.fillStyle = '#2c1721';
+    ctx.font = '600 24px "DM Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Do you love me? ♥', 256, 118);
+    ctx.fillStyle = '#67c893';
+    ctx.beginPath();
+    ctx.roundRect(148, 150, 96, 42, 8);
+    ctx.fill();
+    ctx.fillStyle = '#e15c5c';
+    ctx.beginPath();
+    ctx.roundRect(268, 150, 96, 42, 8);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = '700 18px "DM Sans", sans-serif';
+    ctx.fillText('YES', 196, 177);
+    ctx.fillText('NO', 316, 177);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   private makeSignTexture(text: string): THREE.CanvasTexture {
