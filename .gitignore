@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.vercel/
+.env
+.env.*
+*.local
+.DS_Store
+Thumbs.db
+c8d144fa-c734-453e-8ee2-f47bf4e49cbf.mp4

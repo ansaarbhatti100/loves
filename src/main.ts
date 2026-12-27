@@ -176,24 +176,29 @@ deskPrompt.addEventListener('click', () => {
   letterModal.open();
 });
 
+let userInteracted = false;
+
 soundPill.addEventListener('click', () => {
+  userInteracted = true;
   sound.toggle();
   syncAudioLabel();
 });
 
-// Auto-start gentle music on first user interaction anywhere if not already muted manually
-let userInteracted = false;
-window.addEventListener(
-  'pointerdown',
-  (e) => {
-    if (userInteracted) return;
-    if ((e.target as HTMLElement)?.closest('#sound-pill')) return;
-    userInteracted = true;
-    sound.start();
-    syncAudioLabel();
-  },
-  { passive: true }
-);
+// Try starting soundtrack immediately; if browser blocks unmuted autoplay, start on first tap/key
+sound.tryAutoplay(() => {
+  syncAudioLabel();
+});
+
+const unlockAudio = (e: Event) => {
+  if (userInteracted) return;
+  if ((e.target as HTMLElement)?.closest('#sound-pill')) return;
+  userInteracted = true;
+  sound.start();
+  syncAudioLabel();
+};
+
+window.addEventListener('pointerdown', unlockAudio, { passive: true });
+window.addEventListener('keydown', unlockAudio, { passive: true });
 
 // Mobile D-Pad touch/mouse handlers
 document.querySelectorAll<HTMLButtonElement>('#mobile-dpad button[data-dir]').forEach((btn) => {

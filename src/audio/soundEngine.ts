@@ -1,7 +1,9 @@
+import defaultThemeUrl from '../assets/audio/theme.mp3';
+
 /**
- * Lightweight zero-dependency romantic music engine.
- * Plays an optional user-provided MP3 (via upload or /audio/music.mp3),
- * or falls back seamlessly to a warm synthesized music-box/piano progression.
+ * Lightweight audio engine.
+ * Plays the bundled reference soundtrack by default (with seamless looping and
+ * user-uploaded MP3 override), falling back to a gentle synthesized melody if needed.
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -9,9 +11,9 @@ export class SoundEngine {
   private loopTimer: number | null = null;
   private step = 0;
   private customAudio: HTMLAudioElement | null = null;
-  private customUrl: string | null = null;
+  private customUrl: string | null = defaultThemeUrl;
 
-  // Warm romantic arpeggio progression (Fmaj7 - Dm7 - Bbmaj7 - C7)
+  // Warm romantic arpeggio progression fallback (Fmaj7 - Dm7 - Bbmaj7 - C7)
   private readonly notes = [
     349.23, 440.0, 523.25, 659.25, 523.25, 440.0,
     293.66, 349.23, 440.0, 523.25, 440.0, 349.23,
@@ -44,6 +46,23 @@ export class SoundEngine {
     return this.isPlaying;
   }
 
+  public tryAutoplay(onStateChange: (playing: boolean) => void): void {
+    if (this.isPlaying || !this.customUrl) return;
+    const audio = this.ensureAudioElement();
+    if (!audio) return;
+    audio
+      .play()
+      .then(() => {
+        this.isPlaying = true;
+        onStateChange(true);
+      })
+      .catch(() => {
+        // Browser requires a click/tap first before playing unmuted audio
+        this.isPlaying = false;
+        onStateChange(false);
+      });
+  }
+
   public start(): void {
     if (this.isPlaying) return;
     this.isPlaying = true;
@@ -62,15 +81,26 @@ export class SoundEngine {
     }
   }
 
-  private startCustomAudio(): void {
-    if (!this.customUrl) return;
+  private ensureAudioElement(): HTMLAudioElement | null {
+    if (!this.customUrl) return null;
     if (!this.customAudio) {
       this.customAudio = new Audio(this.customUrl);
       this.customAudio.loop = true;
-      this.customAudio.volume = 0.55;
+      this.customAudio.preload = 'auto';
+      this.customAudio.volume = 0.65;
     }
-    this.customAudio.play().catch(() => {
-      // Fallback to synth if audio fails
+    return this.customAudio;
+  }
+
+  private startCustomAudio(): void {
+    const audio = this.ensureAudioElement();
+    if (!audio) return;
+    audio.play().catch((err: unknown) => {
+      // Only fall back to synth if the file failed to load rather than autoplay block
+      if (err instanceof Error && err.name === 'NotAllowedError') {
+        this.isPlaying = false;
+        return;
+      }
       this.startSynth();
     });
   }
