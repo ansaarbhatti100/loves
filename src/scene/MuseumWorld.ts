@@ -269,9 +269,9 @@ export class MuseumWorld {
     this.galleryWalkYaw = 0;
     this.yaw = 0;
 
-    // Framing matching video frame 00:05.0 (looking toward left wall)
-    this.camPos.set(4.35, 1.88, 1.8);
-    this.camTarget.set(-1.2, 1.48, 1.8);
+    // Framing matching video frame 00:05.0 (flattering 3/4 view toward left wall)
+    this.camPos.set(3.85, 1.84, 2.55);
+    this.camTarget.set(-0.6, 1.4, 1.7);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
     this.callbacks.onPhaseChange('cutscene', 1);
@@ -529,14 +529,14 @@ export class MuseumWorld {
     // Cinematic camera sweep clockwise behind them as they turn down the hall
     const arcBoost = Math.sin(turnToHall * Math.PI) * 1.1;
     const targetCamPos = new THREE.Vector3(
-      THREE.MathUtils.lerp(4.35, 0, turnToHall),
-      THREE.MathUtils.lerp(1.88, 2.35, turnToHall),
-      THREE.MathUtils.lerp(1.8, 6.1, turnToHall) + arcBoost
+      THREE.MathUtils.lerp(3.85, 0, turnToHall),
+      THREE.MathUtils.lerp(1.84, 2.35, turnToHall),
+      THREE.MathUtils.lerp(2.55, 6.1, turnToHall) + arcBoost
     );
     const targetLook = new THREE.Vector3(
-      THREE.MathUtils.lerp(-1.2, 0, turnToHall),
-      THREE.MathUtils.lerp(1.48, 1.62, turnToHall),
-      THREE.MathUtils.lerp(1.8, -5.0, turnToHall)
+      THREE.MathUtils.lerp(-0.6, 0, turnToHall),
+      THREE.MathUtils.lerp(1.4, 1.62, turnToHall),
+      THREE.MathUtils.lerp(1.7, -5.0, turnToHall)
     );
     this.camPos.lerp(targetCamPos, Math.min(1, dt * 4.5));
     this.camTarget.lerp(targetLook, Math.min(1, dt * 4.5));

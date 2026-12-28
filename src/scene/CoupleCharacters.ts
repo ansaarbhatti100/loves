@@ -20,20 +20,12 @@ interface LimbRig {
   bouquetMount: THREE.Group;
 }
 
-interface DualRect {
-  fx0: number;
-  fx1: number;
-  fy0: number;
-  fy1: number;
-  /** Optional bottom X shift for sheared standing leg crops in front photo */
-  fxBot0?: number;
-  fxBot1?: number;
-  bx0: number;
-  bx1: number;
-  by0: number;
-  by1: number;
-  bxBot0?: number;
-  bxBot1?: number;
+interface TriZoneUV {
+  front: { x0: number; x1: number; y0: number; y1: number };
+  back: { x0: number; x1: number; y0: number; y1: number };
+  side: { x0: number; x1: number; y0: number; y1: number };
+  /** Minimum |normal.z| threshold to count as front/back instead of side */
+  zThreshold?: number;
 }
 
 const ATLAS_SIZE = 1024;
@@ -70,16 +62,16 @@ function createContactShadow(): THREE.Mesh {
 }
 
 /**
- * Projects front-facing triangles (normal.z >= 0) onto the Front character half
- * and back-facing triangles (normal.z < 0) onto the Back character half of a
- * 1024x1024 atlas, compensating for vertical shear on leg crops.
+ * Projects front-facing triangles onto `zone.front`, back-facing triangles onto
+ * `zone.back`, and side-facing triangles cleanly onto `zone.side` (pure interior
+ * garment/skin swatch) so side views NEVER sample edge/background pixels.
  */
-function projectDualAtlasUVs(
+function projectTriZoneUVs(
   sourceGeo: THREE.BufferGeometry,
   halfW: number,
   minY: number,
   maxY: number,
-  rect: DualRect
+  zone: TriZoneUV
 ): THREE.BufferGeometry {
   const geo = sourceGeo.index ? sourceGeo.toNonIndexed() : sourceGeo.clone();
   const pos = geo.attributes.position;
@@ -91,11 +83,7 @@ function projectDualAtlasUVs(
   const cb = new THREE.Vector3();
   const ab = new THREE.Vector3();
   const ySpan = Math.max(0.001, maxY - minY);
-
-  const fxB0 = rect.fxBot0 ?? rect.fx0;
-  const fxB1 = rect.fxBot1 ?? rect.fx1;
-  const bxB0 = rect.bxBot0 ?? rect.bx0;
-  const bxB1 = rect.bxBot1 ?? rect.bx1;
+  const zThresh = zone.zThreshold ?? 0.42;
 
   for (let i = 0; i < pos.count; i += 3) {
     vA.fromBufferAttribute(pos, i);
@@ -103,32 +91,34 @@ function projectDualAtlasUVs(
     vC.fromBufferAttribute(pos, i + 2);
     cb.subVectors(vC, vB);
     ab.subVectors(vA, vB);
-    cb.cross(ab); // Face normal
+    cb.cross(ab).normalize();
 
-    const isFront = cb.z >= 0;
+    const mode: 'front' | 'back' | 'side' =
+      cb.z >= zThresh ? 'front' : cb.z <= -zThresh ? 'back' : 'side';
 
     for (let k = 0; k < 3; k++) {
       const vi = i + k;
       const vx = pos.getX(vi);
       const vy = pos.getY(vi);
-      const tTop = THREE.MathUtils.clamp((vy - minY) / ySpan, 0, 1); // 0=bottom, 1=top
-      const tBot = 1 - tTop;
+      const vz = pos.getZ(vi);
+      const tTop = THREE.MathUtils.clamp((vy - minY) / ySpan, 0, 1);
 
-      const normX = THREE.MathUtils.clamp((vx / halfW + 1) * 0.5, 0.03, 0.97);
       let px: number;
       let py: number;
 
-      if (isFront) {
-        const rx0 = THREE.MathUtils.lerp(rect.fx0, fxB0, tBot);
-        const rx1 = THREE.MathUtils.lerp(rect.fx1, fxB1, tBot);
-        px = THREE.MathUtils.lerp(rx0, rx1, normX);
-        py = THREE.MathUtils.lerp(rect.fy1, rect.fy0, tTop);
+      if (mode === 'front') {
+        const normX = THREE.MathUtils.clamp((vx / halfW + 1) * 0.5, 0.02, 0.98);
+        px = THREE.MathUtils.lerp(zone.front.x0, zone.front.x1, normX);
+        py = THREE.MathUtils.lerp(zone.front.y1, zone.front.y0, tTop);
+      } else if (mode === 'back') {
+        const normX = THREE.MathUtils.clamp(1 - (vx / halfW + 1) * 0.5, 0.02, 0.98);
+        px = THREE.MathUtils.lerp(zone.back.x0, zone.back.x1, normX);
+        py = THREE.MathUtils.lerp(zone.back.y1, zone.back.y0, tTop);
       } else {
-        // Mirror X horizontally on back view so anatomical left/right align cleanly
-        const rx0 = THREE.MathUtils.lerp(rect.bx0, bxB0, tBot);
-        const rx1 = THREE.MathUtils.lerp(rect.bx1, bxB1, tBot);
-        px = THREE.MathUtils.lerp(rx0, rx1, 1 - normX);
-        py = THREE.MathUtils.lerp(rect.by1, rect.by0, tTop);
+        // Side triangles sample cleanly inside pure garment/skin swatch using Z
+        const normZ = THREE.MathUtils.clamp((vz / halfW + 1) * 0.5, 0.1, 0.9);
+        px = THREE.MathUtils.lerp(zone.side.x0, zone.side.x1, normZ);
+        py = THREE.MathUtils.lerp(zone.side.y1, zone.side.y0, tTop);
       }
 
       uv[vi * 2] = px / ATLAS_SIZE;
@@ -142,46 +132,102 @@ function projectDualAtlasUVs(
 }
 
 /**
- * Builds a single-region alpha-cutout curved card directly from the atlas
- * (used for exact hair bangs, cascading back hair curtain, and side curls).
+ * Projects the pure front face oval strictly onto the front face area of the head
+ * while keeping cheeks, sides, ears, and back cleanly on pure skin swatch.
  */
-function createAtlasHairCard(options: {
-  atlasMat: THREE.Material;
-  width: number;
-  height: number;
-  px0: number;
-  px1: number;
-  py0: number;
-  py1: number;
-  curveDepth: number;
-  waveAmp?: number;
-  flipHorizontal?: boolean;
-}): THREE.Mesh {
-  const { width, height, px0, px1, py0, py1, curveDepth, waveAmp = 0, flipHorizontal = false } =
-    options;
-  const geo = new THREE.PlaneGeometry(width, height, 10, 14);
+function projectHeadFaceUVs(
+  sourceGeo: THREE.BufferGeometry,
+  radius: number,
+  faceBox: { x0: number; x1: number; y0: number; y1: number },
+  skinSwatch: { x0: number; x1: number; y0: number; y1: number }
+): THREE.BufferGeometry {
+  const geo = sourceGeo.index ? sourceGeo.toNonIndexed() : sourceGeo.clone();
   const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
+  const uv = new Float32Array(pos.count * 2);
+
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+  const cb = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+
+  const faceW = radius * 0.68;
+  const faceMinY = -radius * 0.85;
+  const faceMaxY = radius * 0.58;
+
+  for (let i = 0; i < pos.count; i += 3) {
+    vA.fromBufferAttribute(pos, i);
+    vB.fromBufferAttribute(pos, i + 1);
+    vC.fromBufferAttribute(pos, i + 2);
+    cb.subVectors(vC, vB);
+    ab.subVectors(vA, vB);
+    cb.cross(ab).normalize();
+
+    const avgX = (vA.x + vB.x + vC.x) / 3;
+    const avgY = (vA.y + vB.y + vC.y) / 3;
+    const isFrontFace =
+      cb.z > 0.36 &&
+      Math.abs(avgX) < faceW * 1.15 &&
+      avgY > faceMinY - 0.02 &&
+      avgY < faceMaxY + 0.02;
+
+    for (let k = 0; k < 3; k++) {
+      const vi = i + k;
+      const vx = pos.getX(vi);
+      const vy = pos.getY(vi);
+
+      let px: number;
+      let py: number;
+      if (isFrontFace) {
+        const nx = THREE.MathUtils.clamp((vx / faceW + 1) * 0.5, 0, 1);
+        const ny = THREE.MathUtils.clamp((vy - faceMinY) / (faceMaxY - faceMinY), 0, 1);
+        px = THREE.MathUtils.lerp(faceBox.x0, faceBox.x1, nx);
+        py = THREE.MathUtils.lerp(faceBox.y1, faceBox.y0, ny);
+      } else {
+        px = (skinSwatch.x0 + skinSwatch.x1) * 0.5;
+        py = (skinSwatch.y0 + skinSwatch.y1) * 0.5;
+      }
+
+      uv[vi * 2] = px / ATLAS_SIZE;
+      uv[vi * 2 + 1] = 1 - py / ATLAS_SIZE;
+    }
+  }
+
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Maps a single pure interior atlas rectangle (no white background edges) around a 3D mesh.
+ */
+function projectSwatchUVs(
+  sourceGeo: THREE.BufferGeometry,
+  swatch: { x0: number; x1: number; y0: number; y1: number },
+  minY: number,
+  maxY: number
+): THREE.BufferGeometry {
+  const geo = sourceGeo.index ? sourceGeo.toNonIndexed() : sourceGeo.clone();
+  const pos = geo.attributes.position;
+  const uv = new Float32Array(pos.count * 2);
+  const span = Math.max(0.001, maxY - minY);
 
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const nx = x / (width * 0.5); // -1..1
-    const vNorm = 1 - (y + height * 0.5) / height; // 0 top .. 1 bottom
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const angle = (Math.atan2(vx, vz) / (Math.PI * 2)) + 0.5;
+    const tTop = THREE.MathUtils.clamp((vy - minY) / span, 0, 1);
 
-    // Curve gently around head/shoulders
-    const zCurve = (1 - nx * nx) * curveDepth + Math.sin(vNorm * Math.PI * 2.5) * waveAmp;
-    pos.setZ(i, zCurve);
-
-    const uFrac = flipHorizontal ? 1 - (nx + 1) * 0.5 : (nx + 1) * 0.5;
-    const px = THREE.MathUtils.lerp(px0, px1, uFrac);
-    const py = THREE.MathUtils.lerp(py0, py1, vNorm);
-    uv.setXY(i, px / ATLAS_SIZE, 1 - py / ATLAS_SIZE);
+    const px = THREE.MathUtils.lerp(swatch.x0, swatch.x1, angle);
+    const py = THREE.MathUtils.lerp(swatch.y1, swatch.y0, tTop);
+    uv[i * 2] = px / ATLAS_SIZE;
+    uv[i * 2 + 1] = 1 - py / ATLAS_SIZE;
   }
+
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, options.atlasMat);
-  mesh.castShadow = true;
-  return mesh;
+  return geo;
 }
 
 function createLatheGeometry(points: Array<[number, number]>): THREE.LatheGeometry {
@@ -198,14 +244,133 @@ function createSculptedHeadGeometry(radius: number): THREE.SphereGeometry {
     let z = pos.getZ(i);
     if (y < 0) {
       const t = Math.min(1, -y / radius);
-      x *= 1 - t * 0.16;
-      z *= 1 - t * 0.16;
-      y *= 1.05;
+      x *= 1 - t * 0.18;
+      z *= 1 - t * 0.18;
+      y *= 1.06;
     }
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
   return geo;
+}
+
+function createHairCurlMesh(
+  points: THREE.Vector3[],
+  baseRadius: number,
+  mat: THREE.Material
+): THREE.Mesh {
+  const curve = new THREE.CatmullRomCurve3(points);
+  const segs = 16;
+  const radSegs = 8;
+  const geo = new THREE.TubeGeometry(curve, segs, baseRadius, radSegs, false);
+
+  const pos = geo.attributes.position;
+  const center = new THREE.Vector3();
+  const vertex = new THREE.Vector3();
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    curve.getPointAt(t, center);
+    const taper =
+      Math.sin(Math.min(1, t * 1.1) * Math.PI * 0.5) * (1 - t * 0.72) + 0.18 * (1 - t);
+    for (let j = 0; j <= radSegs; j++) {
+      const idx = i * (radSegs + 1) + j;
+      vertex.fromBufferAttribute(pos, idx);
+      vertex.sub(center);
+      vertex.x *= taper * 1.12;
+      vertex.y *= taper;
+      vertex.z *= taper * 0.78;
+      vertex.add(center);
+      pos.setXYZ(idx, vertex.x, vertex.y, vertex.z);
+    }
+  }
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+/**
+ * Thick sculpted 3D wavy pink hair shell for Girl's back (solid 3D volume, zero thin planes).
+ */
+function createGirlBackHairShell(
+  atlasTex: THREE.Texture,
+  swatch: { x0: number; x1: number; y0: number; y1: number }
+): THREE.Mesh {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.145, 0.04);
+  shape.quadraticCurveTo(0, 0.08, 0.145, 0.04);
+  shape.bezierCurveTo(0.165, -0.14, 0.155, -0.34, 0.115, -0.46);
+  shape.quadraticCurveTo(0, -0.52, -0.115, -0.46);
+  shape.bezierCurveTo(-0.155, -0.34, -0.165, -0.14, -0.145, 0.04);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.07,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.02,
+    bevelSegments: 3,
+    curveSegments: 14,
+  });
+
+  // Bend gently around head & shoulders and add soft horizontal S-wave ripples
+  const pos = geo.attributes.position;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    const vNorm = THREE.MathUtils.clamp((0.06 - y) / 0.56, 0, 1);
+    const uNorm = THREE.MathUtils.clamp((x + 0.16) / 0.32, 0, 1);
+
+    // Curve inward at sides to hug head/shoulders cleanly
+    const wrap = (x / 0.16) * (x / 0.16) * 0.045;
+    const wave = Math.sin(vNorm * Math.PI * 3.0) * 0.012 * (0.25 + vNorm * 0.75);
+    z = -0.12 + z + wrap + wave;
+    pos.setZ(i, z);
+
+    const px = THREE.MathUtils.lerp(swatch.x0, swatch.x1, uNorm);
+    const py = THREE.MathUtils.lerp(swatch.y0, swatch.y1, vNorm);
+    uv[i * 2] = px / ATLAS_SIZE;
+    uv[i * 2 + 1] = 1 - py / ATLAS_SIZE;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: atlasTex,
+    roughness: 0.48,
+    emissive: 0x1a080c,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+function buildSneaker(shoeMat: THREE.Material, soleMat: THREE.Material): THREE.Group {
+  const foot = new THREE.Group();
+
+  const sole = new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.04, 0.238), soleMat);
+  sole.position.y = -0.015;
+  sole.castShadow = true;
+
+  const upper = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.064, 0.21), shoeMat);
+  upper.position.set(0, 0.024, -0.01);
+  upper.castShadow = true;
+
+  const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 8), shoeMat);
+  toeCap.scale.set(1.0, 0.62, 1.05);
+  toeCap.position.set(0, 0.018, 0.082);
+
+  const laceMat = new THREE.MeshStandardMaterial({ color: 0xe3dfd9, roughness: 0.7 });
+  for (let i = 0; i < 3; i++) {
+    const lace = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.007, 0.012), laceMat);
+    lace.position.set(0, 0.058, 0.044 - i * 0.024);
+    foot.add(lace);
+  }
+
+  foot.add(sole, upper, toeCap);
+  return foot;
 }
 
 function createKnitTexture(): THREE.CanvasTexture {
@@ -237,7 +402,6 @@ export function createRoseBouquet(bouquetTex: THREE.Texture): THREE.Group {
     emissive: 0x160a0c,
   });
 
-  // Crossed 3D planes using the exact isolated bouquet PNG from the reference photo
   const planeA = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.42), cardMat);
   planeA.position.y = 0.21;
   planeA.castShadow = true;
@@ -252,7 +416,6 @@ export function createRoseBouquet(bouquetTex: THREE.Texture): THREE.Group {
   planeC.rotation.y = -Math.PI * 0.36;
   planeC.castShadow = true;
 
-  // Inner solid core cone so looking straight down from above never looks hollow
   const innerCone = new THREE.Mesh(
     new THREE.ConeGeometry(0.085, 0.26, 10),
     new THREE.MeshStandardMaterial({ color: 0xd5b696, roughness: 0.8 })
@@ -273,21 +436,10 @@ function buildHumanRig(options: {
   root.scale.setScalar(options.scale);
   root.add(createContactShadow());
 
-  // Opaque atlas material (uses 16px RGB edge dilation for seamless 3D wrap)
   const solidAtlasMat = new THREE.MeshStandardMaterial({
     map: options.atlasTex,
     roughness: 0.62,
-    emissive: 0x160e0d,
-  });
-
-  // Alpha-cutout atlas material for hair cards
-  const cutoutAtlasMat = new THREE.MeshStandardMaterial({
-    map: options.atlasTex,
-    alphaTest: 0.42,
-    transparent: false,
-    side: THREE.DoubleSide,
-    roughness: 0.56,
-    emissive: 0x120a0b,
+    emissive: 0x150d0c,
   });
 
   const skinMat = new THREE.MeshStandardMaterial({
@@ -300,30 +452,55 @@ function buildHumanRig(options: {
     ? new THREE.MeshStandardMaterial({ map: createKnitTexture(), roughness: 0.74 })
     : new THREE.MeshStandardMaterial({ color: 0xf7f5f2, roughness: 0.66 });
 
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf9f7f4, roughness: 0.42 });
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0xe9e5df, roughness: 0.58 });
+
+  const hairSwatch = options.isGirl
+    ? { x0: 716, x1: 832, y0: 68, y1: 310 }
+    : { x0: 735, x1: 810, y0: 42, y1: 118 };
+
+  const hairMat = new THREE.MeshStandardMaterial({
+    map: options.atlasTex,
+    roughness: 0.48,
+    emissive: options.isGirl ? 0x18080c : 0x050506,
+  });
+
   const pelvis = new THREE.Group();
   pelvis.position.y = 0.92;
   root.add(pelvis);
 
-  // Hips / Waistband mapped directly from photo waist band
-  const hipsGeo = projectDualAtlasUVs(
+  // Hips / Waistband (pure interior pants swatches so zero white stripes appear)
+  const boyPantsSwatch = { x0: 695, x1: 750, y0: 520, y1: 860 };
+  const girlDenimFrontSwatch = { x0: 186, x1: 238, y0: 525, y1: 860 };
+  const girlDenimBackSwatch = { x0: 694, x1: 760, y0: 485, y1: 740 };
+
+  const hipsGeo = projectTriZoneUVs(
     createLatheGeometry([
-      [0.142, -0.075],
-      [0.135, 0.0],
-      [0.128, 0.075],
+      [0.144, -0.075],
+      [0.136, 0.0],
+      [0.13, 0.075],
     ]),
-    0.142,
+    0.144,
     -0.075,
     0.075,
     options.isGirl
-      ? { fx0: 165, fx1: 328, fy0: 452, fy1: 525, bx0: 685, bx1: 856, by0: 452, by1: 525 }
-      : { fx0: 189, fx1: 367, fy0: 432, fy1: 510, bx0: 660, bx1: 860, by0: 432, by1: 510 }
+      ? {
+          front: { x0: 180, x1: 320, y0: 458, y1: 525 },
+          back: { x0: 692, x1: 848, y0: 458, y1: 525 },
+          side: girlDenimFrontSwatch,
+        }
+      : {
+          front: boyPantsSwatch,
+          back: boyPantsSwatch,
+          side: boyPantsSwatch,
+        }
   );
   const hips = new THREE.Mesh(hipsGeo, solidAtlasMat);
-  hips.scale.set(1.06, 1, 0.72);
+  hips.scale.set(1.04, 1, 0.86);
   hips.castShadow = true;
   pelvis.add(hips);
 
-  // Torso mapped directly from photo shirt+crossbody / sweater+bag
+  // Torso (fuller 3D depth; front/back use photo shirt/sweater, sides use pure fabric swatch)
   const torso = new THREE.Group();
   torso.position.y = 0.075;
   pelvis.add(torso);
@@ -332,35 +509,61 @@ function buildHumanRig(options: {
     options.isGirl
       ? [
           [0.128, 0],
-          [0.118, 0.14],
-          [0.142, 0.31],
-          [0.136, 0.42],
+          [0.122, 0.14],
+          [0.144, 0.31],
+          [0.138, 0.42],
           [0.088, 0.45],
         ]
       : [
           [0.138, 0],
-          [0.14, 0.14],
+          [0.142, 0.14],
           [0.166, 0.34],
           [0.162, 0.43],
           [0.095, 0.46],
         ]
   );
-  const torsoHalfW = options.isGirl ? 0.142 : 0.166;
-  const torsoGeo = projectDualAtlasUVs(
+  const torsoHalfW = options.isGirl ? 0.144 : 0.166;
+  const torsoGeo = projectTriZoneUVs(
     rawTorsoGeo,
     torsoHalfW,
     0,
     0.45,
     options.isGirl
-      ? { fx0: 175, fx1: 342, fy0: 205, fy1: 452, bx0: 678, bx1: 858, by0: 205, by1: 452 }
-      : { fx0: 186, fx1: 334, fy0: 196, fy1: 432, bx0: 650, bx1: 855, by0: 198, by1: 436 }
+      ? {
+          front: { x0: 200, x1: 312, y0: 208, y1: 444 },
+          back: { x0: 708, x1: 830, y0: 220, y1: 440 },
+          side: { x0: 212, x1: 236, y0: 290, y1: 360 },
+        }
+      : {
+          front: { x0: 206, x1: 314, y0: 200, y1: 430 },
+          back: { x0: 696, x1: 836, y0: 202, y1: 432 },
+          side: { x0: 220, x1: 242, y0: 300, y1: 360 },
+        }
   );
   const chest = new THREE.Mesh(torsoGeo, solidAtlasMat);
-  chest.scale.set(1.06, 1, 0.7);
+  chest.scale.set(1.04, 1, 0.86);
   chest.castShadow = true;
   torso.add(chest);
 
-  // Neck + Sculpted Head mapped directly with exact photo Face & Hair
+  // Sculpted 3D bags matching the photo (Boy satchel + Girl mini shoulder bag)
+  const bagMat = new THREE.MeshStandardMaterial({ color: 0x17171b, roughness: 0.48 });
+  if (!options.isGirl) {
+    const satchel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 0.13), bagMat);
+    satchel.position.set(0.175, 0.01, -0.02);
+    satchel.rotation.z = -0.1;
+    satchel.castShadow = true;
+    torso.add(satchel);
+  } else {
+    const purse = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.13, 0.085), bagMat);
+    purse.position.set(0.145, 0.04, -0.08);
+    purse.rotation.y = 0.25;
+    purse.castShadow = true;
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.36, 0.18), bagMat);
+    strap.position.set(0.115, 0.24, -0.01);
+    torso.add(purse, strap);
+  }
+
+  // Neck + Sculpted Head with exact Front Face Oval & clean side skin
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.048, 0.1, 12), skinMat);
   neck.position.y = 0.485;
   torso.add(neck);
@@ -369,109 +572,129 @@ function buildHumanRig(options: {
   head.position.y = 0.625;
   torso.add(head);
 
-  const headRadius = 0.126;
+  const headRadius = 0.125;
   const rawHeadGeo = createSculptedHeadGeometry(headRadius);
-  const headGeo = projectDualAtlasUVs(
+  const headGeo = projectHeadFaceUVs(
     rawHeadGeo,
     headRadius,
-    -headRadius * 1.05,
-    headRadius,
     options.isGirl
-      ? { fx0: 180, fx1: 330, fy0: 16, fy1: 204, bx0: 690, bx1: 858, by0: 16, by1: 204 }
-      : { fx0: 190, fx1: 330, fy0: 14, fy1: 200, bx0: 702, bx1: 842, by0: 20, by1: 200 }
+      ? { x0: 218, x1: 294, y0: 78, y1: 180 }
+      : { x0: 222, x1: 302, y0: 72, y1: 178 },
+    options.isGirl
+      ? { x0: 242, x1: 266, y0: 136, y1: 148 }
+      : { x0: 250, x1: 274, y0: 132, y1: 144 }
   );
   const cranium = new THREE.Mesh(headGeo, solidAtlasMat);
-  cranium.scale.set(0.96, 1.04, 0.94);
+  cranium.scale.set(0.95, 1.05, 0.96);
   cranium.castShadow = true;
   head.add(cranium);
 
-  // Exact alpha-cutout hair silhouette cards from the reference photo & back view
+  const earL = new THREE.Mesh(new THREE.SphereGeometry(0.023, 8, 8), skinMat);
+  earL.scale.set(0.55, 1.1, 0.65);
+  earL.position.set(0.116, -0.012, 0);
+  const earR = earL.clone();
+  earR.position.x = -0.116;
+  head.add(earL, earR);
+
+  // Pure 3D Volumetric Sculpted Hair (NO flat paper cards sticking out!)
   if (!options.isGirl) {
-    // Boy front messy parted bangs crown card
-    const frontHair = createAtlasHairCard({
-      atlasMat: cutoutAtlasMat,
-      width: 0.295,
-      height: 0.185,
-      px0: 184,
-      px1: 336,
-      py0: 12,
-      py1: 118,
-      curveDepth: 0.052,
-    });
-    frontHair.position.set(0, 0.068, 0.072);
+    const crownGeo = projectSwatchUVs(
+      new THREE.SphereGeometry(0.132, 18, 14),
+      hairSwatch,
+      -0.132,
+      0.132
+    );
+    const crown = new THREE.Mesh(crownGeo, hairMat);
+    crown.position.set(0, 0.036, -0.015);
+    crown.scale.set(1.03, 0.92, 1.04);
+    crown.castShadow = true;
 
-    // Boy back layered hair card
-    const backHair = createAtlasHairCard({
-      atlasMat: cutoutAtlasMat,
-      width: 0.295,
-      height: 0.29,
-      px0: 698,
-      px1: 846,
-      py0: 18,
-      py1: 185,
-      curveDepth: -0.052,
-      flipHorizontal: true,
-    });
-    backHair.position.set(0, 0.025, -0.066);
-    head.add(frontHair, backHair);
+    const bangL = createHairCurlMesh(
+      [
+        new THREE.Vector3(0.012, 0.125, 0.065),
+        new THREE.Vector3(0.055, 0.102, 0.112),
+        new THREE.Vector3(0.098, 0.045, 0.106),
+        new THREE.Vector3(0.115, -0.01, 0.062),
+      ],
+      0.032,
+      hairMat
+    );
+    const bangR = createHairCurlMesh(
+      [
+        new THREE.Vector3(-0.012, 0.125, 0.065),
+        new THREE.Vector3(-0.055, 0.102, 0.112),
+        new THREE.Vector3(-0.098, 0.045, 0.106),
+        new THREE.Vector3(-0.115, -0.01, 0.062),
+      ],
+      0.032,
+      hairMat
+    );
+
+    const napeGeo = projectSwatchUVs(
+      new THREE.SphereGeometry(0.12, 14, 12),
+      hairSwatch,
+      -0.12,
+      0.12
+    );
+    const backNape = new THREE.Mesh(napeGeo, hairMat);
+    backNape.scale.set(1.02, 0.92, 0.72);
+    backNape.position.set(0, -0.02, -0.065);
+    head.add(crown, bangL, bangR, backNape);
   } else {
-    // Girl front wavy crown & face-framing pink side waves
-    const leftSideCurl = createAtlasHairCard({
-      atlasMat: cutoutAtlasMat,
-      width: 0.135,
-      height: 0.44,
-      px0: 298,
-      px1: 368,
-      py0: 36,
-      py1: 365,
-      curveDepth: 0.032,
-      waveAmp: 0.01,
-    });
-    leftSideCurl.position.set(0.105, -0.105, 0.032);
-    leftSideCurl.rotation.y = 0.22;
+    const crownGeo = projectSwatchUVs(
+      new THREE.SphereGeometry(0.134, 18, 14),
+      hairSwatch,
+      -0.134,
+      0.134
+    );
+    const crown = new THREE.Mesh(crownGeo, hairMat);
+    crown.position.set(0, 0.036, -0.016);
+    crown.scale.set(1.06, 0.96, 1.05);
+    crown.castShadow = true;
 
-    const rightSideCurl = createAtlasHairCard({
-      atlasMat: cutoutAtlasMat,
-      width: 0.135,
-      height: 0.44,
-      px0: 144,
-      px1: 214,
-      py0: 36,
-      py1: 365,
-      curveDepth: 0.032,
-      waveAmp: 0.01,
-    });
-    rightSideCurl.position.set(-0.105, -0.105, 0.032);
-    rightSideCurl.rotation.y = -0.22;
+    const sideBangL = createHairCurlMesh(
+      [
+        new THREE.Vector3(0.01, 0.128, 0.065),
+        new THREE.Vector3(0.078, 0.092, 0.105),
+        new THREE.Vector3(0.115, 0.01, 0.088),
+        new THREE.Vector3(0.108, -0.08, 0.068),
+      ],
+      0.033,
+      hairMat
+    );
+    const sideBangR = createHairCurlMesh(
+      [
+        new THREE.Vector3(-0.01, 0.128, 0.065),
+        new THREE.Vector3(-0.078, 0.092, 0.105),
+        new THREE.Vector3(-0.115, 0.01, 0.088),
+        new THREE.Vector3(-0.108, -0.08, 0.068),
+      ],
+      0.033,
+      hairMat
+    );
 
-    const crownBangs = createAtlasHairCard({
-      atlasMat: cutoutAtlasMat,
-      width: 0.285,
-      height: 0.165,
-      px0: 170,
-      px1: 342,
-      py0: 14,
-      py1: 120,
-      curveDepth: 0.05,
-    });
-    crownBangs.position.set(0, 0.082, 0.068);
+    const makeSlimWave = (x0: number, z0: number, amp: number, len: number): THREE.Vector3[] => [
+      new THREE.Vector3(x0, 0.04, z0),
+      new THREE.Vector3(x0 + amp, -0.08, z0 + 0.015),
+      new THREE.Vector3(x0 - amp * 0.8, -0.2, z0 - 0.01),
+      new THREE.Vector3(x0 + amp * 0.7, -len, z0 + 0.012),
+    ];
 
-    // Girl back long wavy dusty-pink hair curtain directly from GirlBack image!
-    const backHairCurtain = createAtlasHairCard({
-      atlasMat: cutoutAtlasMat,
-      width: 0.41,
-      height: 0.68,
-      px0: 642,
-      px1: 902,
-      py0: 16,
-      py1: 448,
-      curveDepth: -0.062,
-      waveAmp: 0.016,
-      flipHorizontal: true,
+    const backHairShell = createGirlBackHairShell(options.atlasTex, {
+      x0: 694,
+      x1: 848,
+      y0: 42,
+      y1: 390,
     });
-    backHairCurtain.position.set(0, -0.175, -0.072);
 
-    head.add(crownBangs, leftSideCurl, rightSideCurl, backHairCurtain);
+    head.add(
+      crown,
+      sideBangL,
+      sideBangR,
+      backHairShell,
+      createHairCurlMesh(makeSlimWave(0.116, 0.032, 0.018, 0.36), 0.024, hairMat),
+      createHairCurlMesh(makeSlimWave(-0.116, 0.032, -0.018, 0.36), 0.024, hairMat)
+    );
   }
 
   // Arms factory (anatomical left = +X, anatomical right = -X)
@@ -500,7 +723,6 @@ function buildHumanRig(options: {
     elbow.add(elbowCap);
 
     if (!options.isGirl) {
-      // Rolled-up 3/4 white shirt sleeve cuff + forearm skin
       const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.056, 12), sleeveMat);
       cuff.position.y = -0.024;
       elbow.add(cuff);
@@ -533,42 +755,24 @@ function buildHumanRig(options: {
   const leftArm = makeArm(1);
   const rightArm = makeArm(-1);
 
-  // Legs + Sneakers factory mapped directly from photo front & back pants/jeans/sneakers!
+  // Legs + Chunky White Sneakers (pure interior swatches — zero white streaks or knee blobs!)
   const makeLeg = (side: -1 | 1) => {
     const hip = new THREE.Group();
     hip.position.set(side * 0.086, -0.04, 0);
     pelvis.add(hip);
 
-    const isLeftAnatomical = side === 1;
-
-    // Thigh UV box (compensates for subtle stance diagonal in front photo)
-    const thighRect: DualRect = options.isGirl
-      ? isLeftAnatomical
-        ? {
-            fx0: 247, fx1: 328, fxBot0: 262, fxBot1: 356, fy0: 510, fy1: 715,
-            bx0: 685, bx1: 770, bxBot0: 672, bxBot1: 768, by0: 510, by1: 715,
-          }
-        : {
-            fx0: 165, fx1: 247, fxBot0: 162, fxBot1: 256, fy0: 510, fy1: 715,
-            bx0: 770, bx1: 856, bxBot0: 772, bxBot1: 868, by0: 510, by1: 715,
-          }
-      : isLeftAnatomical
-      ? {
-          fx0: 278, fx1: 367, fxBot0: 246, fxBot1: 346, fy0: 495, fy1: 715,
-          bx0: 660, bx1: 760, bxBot0: 668, bxBot1: 762, by0: 495, by1: 715,
-        }
-      : {
-          fx0: 189, fx1: 278, fxBot0: 152, fxBot1: 244, fy0: 495, fy1: 715,
-          bx0: 760, bx1: 860, bxBot0: 762, bxBot1: 862, by0: 495, by1: 715,
-        };
+    const thighZone: TriZoneUV = options.isGirl
+      ? { front: girlDenimFrontSwatch, back: girlDenimBackSwatch, side: girlDenimFrontSwatch }
+      : { front: boyPantsSwatch, back: boyPantsSwatch, side: boyPantsSwatch };
 
     const rawThighGeo = createLatheGeometry([
-      [0.072, 0],
-      [0.078, -0.18],
-      [0.085, -0.42],
+      [0.074, 0],
+      [0.08, -0.18],
+      [0.087, -0.42],
     ]);
-    const thighGeo = projectDualAtlasUVs(rawThighGeo, 0.085, -0.42, 0, thighRect);
+    const thighGeo = projectTriZoneUVs(rawThighGeo, 0.087, -0.42, 0, thighZone);
     const thigh = new THREE.Mesh(thighGeo, solidAtlasMat);
+    thigh.scale.set(1.0, 1, 0.94);
     thigh.castShadow = true;
     hip.add(thigh);
 
@@ -576,80 +780,36 @@ function buildHumanRig(options: {
     knee.position.y = -0.42;
     hip.add(knee);
 
-    const kneeCapGeo = projectDualAtlasUVs(
-      new THREE.SphereGeometry(0.083, 12, 10),
-      0.083,
-      -0.083,
-      0.083,
-      thighRect
+    const kneeCapGeo = projectSwatchUVs(
+      new THREE.SphereGeometry(0.084, 12, 10),
+      options.isGirl ? girlDenimFrontSwatch : boyPantsSwatch,
+      -0.084,
+      0.084
     );
     knee.add(new THREE.Mesh(kneeCapGeo, solidAtlasMat));
 
-    // Shin + Wide-leg hem UV box
-    const shinRect: DualRect = options.isGirl
-      ? isLeftAnatomical
-        ? {
-            fx0: 262, fx1: 356, fxBot0: 289, fxBot1: 416, fy0: 715, fy1: 950,
-            bx0: 672, bx1: 768, bxBot0: 648, bxBot1: 766, by0: 715, by1: 950,
-          }
-        : {
-            fx0: 162, fx1: 256, fxBot0: 161, fxBot1: 288, fy0: 715, fy1: 950,
-            bx0: 772, bx1: 868, bxBot0: 767, bxBot1: 884, by0: 715, by1: 950,
-          }
-      : isLeftAnatomical
+    const shinZone: TriZoneUV = options.isGirl
       ? {
-          fx0: 246, fx1: 346, fxBot0: 228, fxBot1: 332, fy0: 715, fy1: 948,
-          bx0: 668, bx1: 762, bxBot0: 656, bxBot1: 760, by0: 715, by1: 948,
+          front: { x0: 186, x1: 238, y0: 680, y1: 940 },
+          back: { x0: 694, x1: 758, y0: 680, y1: 940 },
+          side: girlDenimFrontSwatch,
         }
-      : {
-          fx0: 152, fx1: 244, fxBot0: 124, fxBot1: 227, fy0: 715, fy1: 948,
-          bx0: 762, bx1: 862, bxBot0: 762, bxBot1: 866, by0: 715, by1: 948,
-        };
+      : { front: boyPantsSwatch, back: boyPantsSwatch, side: boyPantsSwatch };
 
     const rawShinGeo = createLatheGeometry([
-      [0.084, 0],
-      [0.095, -0.22],
+      [0.085, 0],
+      [0.096, -0.22],
       [0.112, -0.41],
       [0.116, -0.43],
     ]);
-    const shinGeo = projectDualAtlasUVs(rawShinGeo, 0.116, -0.43, 0, shinRect);
+    const shinGeo = projectTriZoneUVs(rawShinGeo, 0.116, -0.43, 0, shinZone);
     const shin = new THREE.Mesh(shinGeo, solidAtlasMat);
+    shin.scale.set(1.0, 1, 0.94);
     shin.castShadow = true;
     knee.add(shin);
 
-    // Chunky White Platform Sneaker mapped from photo shoe area
-    const shoeRect: DualRect = options.isGirl
-      ? isLeftAnatomical
-        ? { fx0: 274, fx1: 396, fy0: 950, fy1: 1004, bx0: 656, bx1: 764, by0: 950, by1: 1004 }
-        : { fx0: 170, fx1: 270, fy0: 950, fy1: 1004, bx0: 768, bx1: 876, by0: 950, by1: 1004 }
-      : isLeftAnatomical
-      ? { fx0: 245, fx1: 344, fy0: 948, fy1: 1004, bx0: 654, bx1: 758, by0: 948, by1: 1004 }
-      : { fx0: 104, fx1: 230, fy0: 948, fy1: 1004, bx0: 766, bx1: 874, by0: 948, by1: 1004 };
-
-    const foot = new THREE.Group();
-    foot.position.set(0, -0.43, 0.04);
-    const shoeBox = projectDualAtlasUVs(
-      new THREE.BoxGeometry(0.116, 0.082, 0.232),
-      0.058,
-      -0.041,
-      0.041,
-      shoeRect
-    );
-    const shoeMesh = new THREE.Mesh(shoeBox, solidAtlasMat);
-    shoeMesh.position.y = 0.005;
-    shoeMesh.castShadow = true;
-
-    const toeCapGeo = projectDualAtlasUVs(
-      new THREE.SphereGeometry(0.056, 12, 8),
-      0.056,
-      -0.056,
-      0.056,
-      shoeRect
-    );
-    const toeCap = new THREE.Mesh(toeCapGeo, solidAtlasMat);
-    toeCap.scale.set(1.0, 0.65, 1.05);
-    toeCap.position.set(0, -0.002, 0.095);
-    foot.add(shoeMesh, toeCap);
+    const foot = buildSneaker(shoeMat, soleMat);
+    foot.position.set(0, -0.43, 0.042);
     knee.add(foot);
 
     return { hip, knee };
@@ -740,9 +900,6 @@ export class CoupleCharacters {
     }
   }
 
-  /**
-   * Smoothly poses both characters for the opening cutscene.
-   */
   public applyCutscenePose(options: {
     kneelAmount: number;
     offerAmount: number;
