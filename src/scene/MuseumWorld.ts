@@ -258,9 +258,9 @@ export class MuseumWorld {
     this.callbacks.onSubtitle(null, null);
 
     // Position couple facing each other near gallery start (left wall shows portrait + wide selfie)
-    this.couple.boy.position.set(0, 0, 2.65);
+    this.couple.boy.position.set(0, 0, 2.52);
     this.couple.boy.rotation.set(0, Math.PI, 0);
-    this.couple.girl.position.set(0, 0, 0.95);
+    this.couple.girl.position.set(0, 0, 1.08);
     this.couple.girl.rotation.set(0, 0, 0);
     this.couple.setBouquetHolder('boy');
 
@@ -269,9 +269,9 @@ export class MuseumWorld {
     this.galleryWalkYaw = 0;
     this.yaw = 0;
 
-    // Framing matching video frame 00:05.0 (flattering 3/4 view toward left wall)
-    this.camPos.set(3.85, 1.84, 2.55);
-    this.camTarget.set(-0.6, 1.4, 1.7);
+    // Framing matching video frame 00:05.0 (showing both characters cleanly with gallery photos behind)
+    this.camPos.set(4.1, 1.72, 1.9);
+    this.camTarget.set(-0.9, 1.32, 1.8);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
     this.callbacks.onPhaseChange('cutscene', 1);
@@ -360,7 +360,7 @@ export class MuseumWorld {
     const rot = Math.PI + yaw;
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
-    const halfGap = 0.34;
+    const halfGap = 0.28;
 
     this.couple.boy.position.set(cx - rightX * halfGap, 0, cz - rightZ * halfGap);
     this.couple.boy.rotation.set(0, rot, 0);
@@ -431,6 +431,8 @@ export class MuseumWorld {
         break;
     }
 
+    this.couple.updateCameraFacing(this.camera);
+
     const showInteractiveScreen =
       this.activeRoom === 2 && (this.phase === 'room2_screen' || this.phase === 'free_walk');
     const bounds = this.proposalRoom.getScreenViewportBounds(
@@ -460,15 +462,15 @@ export class MuseumWorld {
     const approach = smooth(0, 1.05, t);
     // 1.05 -> 2.0s: kneels down & offers bouquet
     const kneelDown = smooth(1.05, 1.95, t);
-    // 4.2 -> 5.2s: stands back up
-    const standUp = smooth(4.2, 5.2, t);
+    // 3.55 -> 4.55s: stands back up smoothly right after handing over bouquet
+    const standUp = smooth(3.55, 4.55, t);
     const kneelAmount = kneelDown * (1 - standUp);
-    const offerAmount = smooth(1.0, 1.85, t) * (1 - smooth(4.0, 4.9, t));
+    const offerAmount = smooth(1.0, 1.85, t) * (1 - smooth(3.5, 4.4, t));
 
     // 2.6 -> 4.0s: girl reaches out and takes bouquet
     const girlReach = smooth(2.6, 3.3, t) * (1 - smooth(3.9, 4.6, t));
-    // 5.2 -> 6.4s: both turn to face down the hall & hold hands
-    const turnToHall = smooth(5.2, 6.4, t);
+    // 4.8 -> 6.1s: both turn to face down the hall & hold hands
+    const turnToHall = smooth(4.8, 6.1, t);
 
     if (t < 3.35) {
       this.couple.setBouquetHolder('boy');
@@ -481,23 +483,23 @@ export class MuseumWorld {
       this.callbacks.onSubtitle(null, this.config.cutsceneLines.offering);
     } else if (t >= 3.25 && t < 4.55) {
       this.callbacks.onSubtitle(null, this.config.cutsceneLines.receiving);
-    } else if (t >= 4.55 && t < 6.0) {
+    } else if (t >= 4.55 && t < 5.8) {
       this.callbacks.onSubtitle(null, this.config.cutsceneLines.standing);
     } else {
       this.callbacks.onSubtitle(null, null);
     }
 
     // Position and turn choreography
-    if (t < 5.2) {
-      const boyZ = THREE.MathUtils.lerp(2.65, 2.08, approach);
-      const girlZ = 0.95;
+    if (t < 4.8) {
+      const boyZ = THREE.MathUtils.lerp(2.52, 2.15, approach);
+      const girlZ = 1.08;
       this.couple.boy.position.set(0, 0, boyZ);
       this.couple.boy.rotation.set(0, Math.PI, 0);
       this.couple.girl.position.set(0, 0, girlZ);
       this.couple.girl.rotation.set(0, 0, 0);
 
       if (t < 1.05) {
-        this.couple.applyWalkCycle(dt, 0.7, false);
+        this.couple.applyWalkCycle(dt, 0.7, false, true);
       } else {
         this.couple.applyCutscenePose({
           kneelAmount,
@@ -508,10 +510,10 @@ export class MuseumWorld {
         });
       }
     } else {
-      const boyX = THREE.MathUtils.lerp(0, -0.34, turnToHall);
-      const boyZ = THREE.MathUtils.lerp(2.08, 1.8, turnToHall);
-      const girlX = THREE.MathUtils.lerp(0, 0.34, turnToHall);
-      const girlZ = THREE.MathUtils.lerp(0.95, 1.8, turnToHall);
+      const boyX = THREE.MathUtils.lerp(0, -0.28, turnToHall);
+      const boyZ = THREE.MathUtils.lerp(2.15, 1.8, turnToHall);
+      const girlX = THREE.MathUtils.lerp(0, 0.28, turnToHall);
+      const girlZ = THREE.MathUtils.lerp(1.08, 1.8, turnToHall);
       this.couple.boy.position.set(boyX, 0, boyZ);
       this.couple.girl.position.set(girlX, 0, girlZ);
       this.couple.boy.rotation.y = Math.PI;
@@ -529,21 +531,21 @@ export class MuseumWorld {
     // Cinematic camera sweep clockwise behind them as they turn down the hall
     const arcBoost = Math.sin(turnToHall * Math.PI) * 1.1;
     const targetCamPos = new THREE.Vector3(
-      THREE.MathUtils.lerp(3.85, 0, turnToHall),
-      THREE.MathUtils.lerp(1.84, 2.35, turnToHall),
-      THREE.MathUtils.lerp(2.55, 6.1, turnToHall) + arcBoost
+      THREE.MathUtils.lerp(4.1, 0, turnToHall),
+      THREE.MathUtils.lerp(1.72, 2.35, turnToHall),
+      THREE.MathUtils.lerp(1.9, 6.1, turnToHall) + arcBoost
     );
     const targetLook = new THREE.Vector3(
-      THREE.MathUtils.lerp(-0.6, 0, turnToHall),
-      THREE.MathUtils.lerp(1.4, 1.62, turnToHall),
-      THREE.MathUtils.lerp(1.7, -5.0, turnToHall)
+      THREE.MathUtils.lerp(-0.9, 0, turnToHall),
+      THREE.MathUtils.lerp(1.32, 1.62, turnToHall),
+      THREE.MathUtils.lerp(1.8, -5.0, turnToHall)
     );
     this.camPos.lerp(targetCamPos, Math.min(1, dt * 4.5));
     this.camTarget.lerp(targetLook, Math.min(1, dt * 4.5));
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
 
-    if (t >= 6.55) {
+    if (t >= 6.25) {
       this.couplePos.set(0, 0, 1.8);
       this.galleryWalkYaw = 0;
       this.phase = 'gallery_walk';
