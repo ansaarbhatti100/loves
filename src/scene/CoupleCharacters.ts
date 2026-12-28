@@ -425,6 +425,45 @@ function createHairCurlMesh(
 }
 
 /**
+ * Smooth, silky curved back hair sheet with gentle natural S-waves and tapered bottom
+ * so hair flows gracefully from behind instead of chunky braids.
+ */
+function createSilkyHairCurtain(mat: THREE.Material): THREE.Mesh {
+  const widthSegs = 14;
+  const heightSegs = 18;
+  const geo = new THREE.PlaneGeometry(0.28, 0.49, widthSegs, heightSegs);
+  const pos = geo.attributes.position;
+
+  for (let i = 0; i < pos.count; i++) {
+    const x0 = pos.getX(i); // -0.14 .. +0.14
+    const y0 = pos.getY(i); // -0.245 .. +0.245
+    const u = x0 / 0.14; // -1 .. +1
+    const v = 1 - (y0 + 0.245) / 0.49; // 0 at top -> 1 at bottom tip
+
+    // Gentle U-shaped wrap around back of head & shoulders
+    const wrapCurve = Math.cos(u * 1.15);
+    const widthScale = 0.88 + Math.sin(v * Math.PI * 0.75) * 0.22 - v * 0.14;
+    const x = x0 * widthScale;
+
+    // Taper bottom hem into soft natural V/U point
+    const edgeDrop = (1 - u * u) * 0.045 * v;
+    const y = 0.02 - v * 0.48 - edgeDrop;
+
+    // Gentle S-wave ripples along vertical fall
+    const waveZ = Math.sin(v * Math.PI * 3.2 + Math.abs(u) * 0.8) * 0.015 * (0.3 + v * 0.7);
+    const z = -0.068 - wrapCurve * 0.065 - v * 0.022 + waveZ;
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  const sheetMat = (mat as THREE.MeshStandardMaterial).clone();
+  sheetMat.side = THREE.DoubleSide;
+  const mesh = new THREE.Mesh(geo, sheetMat);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+/**
  * Smooth flared trouser/jeans leg mesh using LatheGeometry so pants drape cleanly
  * with subtle folds over sneakers instead of harsh straight cylinders.
  */
@@ -502,7 +541,7 @@ function buildHumanRig(options: {
 
   const hairMat = options.isGirl
     ? new THREE.MeshStandardMaterial({
-        map: createHairTexture('#d6768f', '#ea9cb0', '#b1526b'),
+        map: createHairTexture('#cb6c83', '#e28da1', '#a0495f'),
         roughness: 0.48,
       })
     : new THREE.MeshStandardMaterial({
@@ -699,22 +738,18 @@ function buildHumanRig(options: {
     );
     head.add(sideBangL, sideBangR);
 
-    // Silky continuous wavy locks over both shoulders + lush cascading back waves
-    const makeWavePoints = (x0: number, z0: number, amp: number, len: number): THREE.Vector3[] => [
+    // Silky curved back hair curtain + delicate slim wavy shoulder curls in front
+    const makeSlimWave = (x0: number, z0: number, amp: number, len: number): THREE.Vector3[] => [
       new THREE.Vector3(x0, 0.04, z0),
-      new THREE.Vector3(x0 + amp, -0.08, z0 + 0.018),
-      new THREE.Vector3(x0 - amp * 0.9, -0.21, z0 - 0.012),
-      new THREE.Vector3(x0 + amp * 0.85, -0.34, z0 + 0.016),
-      new THREE.Vector3(x0 - amp * 0.4, -len, z0 - 0.01),
+      new THREE.Vector3(x0 + amp, -0.08, z0 + 0.015),
+      new THREE.Vector3(x0 - amp * 0.8, -0.2, z0 - 0.01),
+      new THREE.Vector3(x0 + amp * 0.7, -len, z0 + 0.012),
     ];
 
     head.add(
-      createHairCurlMesh(makeWavePoints(0.118, 0.03, 0.022, 0.44), 0.038, hairMat),
-      createHairCurlMesh(makeWavePoints(-0.118, 0.03, -0.022, 0.44), 0.038, hairMat),
-      createHairCurlMesh(makeWavePoints(0.082, -0.075, 0.024, 0.52), 0.052, hairMat),
-      createHairCurlMesh(makeWavePoints(-0.082, -0.075, -0.024, 0.52), 0.052, hairMat),
-      createHairCurlMesh(makeWavePoints(0.028, -0.105, 0.018, 0.55), 0.058, hairMat),
-      createHairCurlMesh(makeWavePoints(-0.028, -0.105, -0.018, 0.55), 0.058, hairMat)
+      createSilkyHairCurtain(hairMat),
+      createHairCurlMesh(makeSlimWave(0.116, 0.032, 0.018, 0.38), 0.025, hairMat),
+      createHairCurlMesh(makeSlimWave(-0.116, 0.032, -0.018, 0.38), 0.025, hairMat)
     );
 
     const clipMat = new THREE.MeshStandardMaterial({ color: 0xa6395b, roughness: 0.42 });
@@ -745,16 +780,13 @@ function buildHumanRig(options: {
     elbow.position.y = -0.24;
     shoulder.add(elbow);
 
-    const elbowCap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.039, 10, 8),
-      options.isGirl ? topMat : skinMat
-    );
+    const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.041, 10, 8), topMat);
     elbow.add(elbowCap);
 
     if (!options.isGirl) {
-      // Rolled-up 3/4 white sleeve cuff + bare forearm skin
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.048, 12), topMat);
-      cuff.position.y = -0.018;
+      // Rolled-up 3/4 white sleeve cuff covering past elbow + bare forearm skin
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.058, 12), topMat);
+      cuff.position.y = -0.024;
       elbow.add(cuff);
 
       const forearmSkin = new THREE.Mesh(

@@ -56,6 +56,8 @@ export class MuseumWorld {
   private lastPointer = { x: 0, y: 0 };
   private readonly couplePos = new THREE.Vector3(0, 0, 5.2);
   private coupleYaw = 0;
+  private galleryWalkYaw = 0;
+  private inspectStartZ = -9.5;
 
   // Camera smoothing
   private readonly camPos = new THREE.Vector3(-0.7, 1.9, 9.0);
@@ -264,6 +266,7 @@ export class MuseumWorld {
 
     this.couplePos.set(0, 0, 1.8);
     this.coupleYaw = 0;
+    this.galleryWalkYaw = 0;
     this.yaw = 0;
 
     // Framing matching video frame 00:05.0 (looking toward left wall)
@@ -285,6 +288,7 @@ export class MuseumWorld {
 
     this.couplePos.set(0, 0, 4.5);
     this.coupleYaw = 0;
+    this.galleryWalkYaw = 0;
     this.yaw = 0;
     this.inspectedChaosAlready = false;
     this.phase = 'gallery_walk';
@@ -541,6 +545,7 @@ export class MuseumWorld {
 
     if (t >= 6.55) {
       this.couplePos.set(0, 0, 1.8);
+      this.galleryWalkYaw = 0;
       this.phase = 'gallery_walk';
       this.phaseTime = 0;
       this.callbacks.onPhaseChange('gallery_walk', 1);
@@ -550,24 +555,35 @@ export class MuseumWorld {
   private tickGalleryWalk(dt: number): void {
     const walkSpeed = 3.25;
     this.couplePos.z -= walkSpeed * dt;
-    this.placeCoupleSideBySide(this.couplePos.x, this.couplePos.z, 0);
+    this.couplePos.x = THREE.MathUtils.lerp(this.couplePos.x, 0, Math.min(1, dt * 1.9));
+    this.galleryWalkYaw = THREE.MathUtils.lerp(this.galleryWalkYaw, 0, Math.min(1, dt * 3.2));
+
+    this.placeCoupleSideBySide(this.couplePos.x, this.couplePos.z, this.galleryWalkYaw);
     this.couple.applyWalkCycle(dt, 1.0, true);
 
-    const desiredCam = new THREE.Vector3(0, 2.35, this.couplePos.z + 4.35);
-    const desiredLook = new THREE.Vector3(0, 1.65, this.couplePos.z - 8.5);
+    const desiredCam = new THREE.Vector3(
+      this.couplePos.x * 0.45,
+      2.35,
+      this.couplePos.z + 4.35
+    );
+    const desiredLook = new THREE.Vector3(
+      this.couplePos.x * 0.3,
+      1.65,
+      this.couplePos.z - 8.5
+    );
     this.camPos.lerp(desiredCam, Math.min(1, dt * 5));
     this.camTarget.lerp(desiredLook, Math.min(1, dt * 5));
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
 
-    // Pause to admire "Partners in Chaos" just like video 00:13!
+    // Walk over toward left wall and pause cleanly facing "Partners in Chaos" (like video 00:12.5-00:13.6)
     const chaosFrame = this.galleryRoom.frames.find((f) => f.config.id === 'frame-l3');
-    if (!this.inspectedChaosAlready && chaosFrame && this.couplePos.z <= chaosFrame.config.z + 0.5) {
+    if (!this.inspectedChaosAlready && chaosFrame && this.couplePos.z <= chaosFrame.config.z + 2.5) {
       this.inspectedChaosAlready = true;
       this.activeInspectFrame = chaosFrame.config;
+      this.inspectStartZ = this.couplePos.z;
       this.phase = 'gallery_inspect';
       this.phaseTime = 0;
-      this.callbacks.onSubtitle(chaosFrame.config.title, chaosFrame.config.caption);
       this.callbacks.onPhaseChange('gallery_inspect', 1);
       return;
     }
@@ -578,20 +594,40 @@ export class MuseumWorld {
   }
 
   private tickGalleryInspect(dt: number): void {
-    // Smoothly turn couple slightly toward the left painting and settle
-    const turn = THREE.MathUtils.smoothstep(this.phaseTime, 0, 0.55);
-    const yaw = THREE.MathUtils.lerp(0, 0.48, turn);
-    this.placeCoupleSideBySide(-0.65 * turn, this.couplePos.z, yaw);
-    this.couple.applyWalkCycle(dt, 0, true);
+    const chaosFrame = this.activeInspectFrame;
+    const frameZ = chaosFrame?.z ?? -12.0;
 
-    const targetCam = new THREE.Vector3(1.15, 2.15, this.couplePos.z + 3.25);
-    const targetLook = new THREE.Vector3(-4.2, 2.15, this.couplePos.z - 0.8);
-    this.camPos.lerp(targetCam, Math.min(1, dt * 3.8));
-    this.camTarget.lerp(targetLook, Math.min(1, dt * 3.8));
+    // 0 -> 1.15s: walk diagonally toward left painting and turn directly toward it (~78 deg)
+    const approach = THREE.MathUtils.smoothstep(this.phaseTime, 0, 1.15);
+    const turn = THREE.MathUtils.smoothstep(this.phaseTime, 0.2, 1.25);
+
+    this.couplePos.x = THREE.MathUtils.lerp(0, -3.55, approach);
+    this.couplePos.z = THREE.MathUtils.lerp(this.inspectStartZ, frameZ + 0.15, approach);
+    this.galleryWalkYaw = THREE.MathUtils.lerp(0, 1.36, turn);
+
+    this.placeCoupleSideBySide(this.couplePos.x, this.couplePos.z, this.galleryWalkYaw);
+    this.couple.applyWalkCycle(dt, approach < 0.96 ? 0.85 : 0, true);
+
+    if (this.phaseTime >= 1.0 && chaosFrame) {
+      this.callbacks.onSubtitle(chaosFrame.title, chaosFrame.caption);
+    }
+
+    const targetCam = new THREE.Vector3(
+      THREE.MathUtils.lerp(0, -0.72, turn),
+      THREE.MathUtils.lerp(2.35, 2.08, turn),
+      THREE.MathUtils.lerp(this.couplePos.z + 4.35, frameZ + 1.05, turn)
+    );
+    const targetLook = new THREE.Vector3(
+      THREE.MathUtils.lerp(0, -6.35, turn),
+      THREE.MathUtils.lerp(1.65, 2.15, turn),
+      THREE.MathUtils.lerp(this.couplePos.z - 8.5, frameZ, turn)
+    );
+    this.camPos.lerp(targetCam, Math.min(1, dt * 4.2));
+    this.camTarget.lerp(targetLook, Math.min(1, dt * 4.2));
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
 
-    if (this.phaseTime >= 2.35) {
+    if (this.phaseTime >= 3.45) {
       this.callbacks.onSubtitle(null, null);
       this.activeInspectFrame = null;
       this.phase = 'gallery_walk';
